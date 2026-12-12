@@ -2,9 +2,11 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:ftconfig/theme.dart';
 import 'package:ftconfig/pages/canSetup.dart';
 import 'package:ftconfig/pages/ioSetup.dart';
 import 'package:ftconfig/pages/menu.dart';
+import 'package:ftconfig/pages/modeSelect.dart';
 import 'package:ftconfig/pages/outputSetup.dart';
 import 'package:ftconfig/pages/rs485Setup.dart';
 import 'package:ftconfig/pages/tcpSetup.dart';
@@ -48,7 +50,11 @@ const Map<String, String> _kAvailableOutputTypes = {
 //           → ไม่แสดงปุ่ม Config (ยังตั้งค่าอะไรไม่ได้จนกว่าจะมี network)
 // =====================================================
 class dashboardPage extends StatefulWidget {
-  const dashboardPage({super.key, this.baseUrl = 'http://192.168.4.1', this.showConfigButton = true});
+  const dashboardPage({
+    super.key,
+    this.baseUrl = 'http://192.168.4.1',
+    this.showConfigButton = true,
+  });
 
   final String baseUrl;
 
@@ -85,9 +91,53 @@ class _dashboardPageState extends State<dashboardPage> {
   void initState() {
     super.initState();
     _baseUrl = widget.baseUrl;
+    _liveTimer = Timer.periodic(const Duration(seconds: 3), (_) => _loadLive());
     _loadInfo();
     _loadDevice();
     _loadMode();
+  }
+
+  @override
+  void dispose() {
+    _liveTimer?.cancel();
+    super.dispose();
+  }
+
+  // ── ค่าที่อ่านจาก Input ล่าสุด (จาก /api/output/app/latest) ──
+  Timer? _liveTimer;
+  Map<String, dynamic> _liveFields = {};
+  bool _liveHasData = false;
+  int? _liveAgeMs;
+
+  Future<void> _loadLive() async {
+    if (!mounted ||
+        !_enabledOutputs.contains('app') ||
+        _infoData?['mode'] == "AP")
+      return;
+    try {
+      final res = await http
+          .get(Uri.parse('$_baseUrl/api/output/app/latest'))
+          .timeout(_timeout);
+      if (!mounted || res.statusCode != 200) return;
+      final data = jsonDecode(res.body) as Map<String, dynamic>;
+      final fields = <String, dynamic>{};
+      final raw = data['data'];
+      if (raw is List) {
+        for (final item in raw) {
+          if (item is Map && item['deviceName'] != null)
+            fields[item['deviceName'].toString()] = item['valueData'];
+        }
+      } else if (raw is Map<String, dynamic>) {
+        fields.addAll(raw);
+      }
+      setState(() {
+        _liveHasData = data['has_data'] == true;
+        _liveFields = fields;
+        _liveAgeMs = data['age_ms'] is int ? data['age_ms'] as int : null;
+      });
+    } catch (_) {
+      // เงียบไว้ ลองใหม่รอบถัดไป
+    }
   }
 
   Future<void> _loadInfo() async {
@@ -96,7 +146,9 @@ class _dashboardPageState extends State<dashboardPage> {
       _infoError = null;
     });
     try {
-      final res = await http.get(Uri.parse('$_baseUrl/api/info')).timeout(_timeout);
+      final res = await http
+          .get(Uri.parse('$_baseUrl/api/info'))
+          .timeout(_timeout);
       if (!mounted) return;
       if (res.statusCode == 200) {
         setState(() {
@@ -130,7 +182,9 @@ class _dashboardPageState extends State<dashboardPage> {
       _deviceError = null;
     });
     try {
-      final res = await http.get(Uri.parse('$_baseUrl/api/device_name')).timeout(_timeout);
+      final res = await http
+          .get(Uri.parse('$_baseUrl/api/device_name'))
+          .timeout(_timeout);
       if (!mounted) return;
       if (res.statusCode == 200) {
         setState(() {
@@ -161,6 +215,7 @@ class _dashboardPageState extends State<dashboardPage> {
   Future<void> _refreshAll() async {
     print(_baseUrl);
     await Future.wait([_loadInfo(), _loadDevice(), _loadMode()]);
+    await _loadLive();
   }
 
   // =====================================================
@@ -173,7 +228,9 @@ class _dashboardPageState extends State<dashboardPage> {
       _modeError = null;
     });
     try {
-      final res = await http.get(Uri.parse('$_baseUrl/api/mode')).timeout(_timeout);
+      final res = await http
+          .get(Uri.parse('$_baseUrl/api/mode'))
+          .timeout(_timeout);
       if (!mounted) return;
       if (res.statusCode == 200) {
         final data = jsonDecode(res.body) as Map<String, dynamic>;
@@ -188,6 +245,7 @@ class _dashboardPageState extends State<dashboardPage> {
             ..addAll(outputs.isEmpty ? {'api'} : outputs);
           _loadingMode = false;
         });
+        _loadLive();
       } else {
         setState(() {
           _modeError = 'โหลดค่าไม่สำเร็จ (${res.statusCode})';
@@ -218,26 +276,37 @@ class _dashboardPageState extends State<dashboardPage> {
           .post(
             Uri.parse('$_baseUrl/api/mode'),
             headers: {'Content-Type': 'application/json'},
-            body: jsonEncode({"input": _currentInput, "outputs": _enabledOutputs.toList()}),
+            body: jsonEncode({
+              "input": _currentInput,
+              "outputs": _enabledOutputs.toList(),
+            }),
           )
           .timeout(_timeout);
       if (!mounted) return;
       final data = jsonDecode(res.body) as Map<String, dynamic>?;
       if (res.statusCode == 200 && data?['success'] == true) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text("บันทึกแล้ว — ต้อง restart อุปกรณ์เพื่อให้มีผลจริง")));
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text("บันทึกแล้ว — ต้อง restart อุปกรณ์เพื่อให้มีผลจริง"),
+          ),
+        );
       } else {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(data?['message']?.toString() ?? 'บันทึกไม่สำเร็จ')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(data?['message']?.toString() ?? 'บันทึกไม่สำเร็จ'),
+          ),
+        );
       }
     } on TimeoutException {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('หมดเวลาเชื่อมต่อ')));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('หมดเวลาเชื่อมต่อ')));
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('เกิดข้อผิดพลาด: $e')));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('เกิดข้อผิดพลาด: $e')));
     } finally {
       if (mounted) setState(() => _savingMode = false);
     }
@@ -258,9 +327,9 @@ class _dashboardPageState extends State<dashboardPage> {
       next.remove(type);
     }
     if (next.isEmpty) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('ต้องเปิดใช้งาน Output อย่างน้อย 1 ชนิด')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('ต้องเปิดใช้งาน Output อย่างน้อย 1 ชนิด')),
+      );
       return;
     }
     setState(() {
@@ -286,7 +355,10 @@ class _dashboardPageState extends State<dashboardPage> {
   }
 
   void _openOutputConfig() {
-    Navigator.push(context, MaterialPageRoute(builder: (_) => OutputSetupPage(baseUrl: _baseUrl)));
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => OutputSetupPage(baseUrl: _baseUrl)),
+    );
   }
 
   // CAN ใช้ bus (pin/bitrate) และ TX mapping ร่วมกันในหน้าเดียว (CanSetupPage) ไม่ว่าจะเปิด
@@ -294,13 +366,19 @@ class _dashboardPageState extends State<dashboardPage> {
   // ไม่ใช่ "can" (เช่น input=rs485) แต่เปิด output "can" ไว้ ซึ่งปุ่ม "Config Input" ด้านบน
   // จะพาไปหน้า RS485/TCP แทน เข้าไม่ถึงหน้า CAN — จึงต้องมีทางเข้าตรงนี้เพิ่ม
   void _openCanOutputConfig() {
-    Navigator.push(context, MaterialPageRoute(builder: (_) => CanSetupPage(baseUrl: _baseUrl)));
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => CanSetupPage(baseUrl: _baseUrl)),
+    );
   }
 
   // io เป็น output-only type (ไม่มีทาง active เป็น input ได้ ต่างจาก can) จึงไม่มีทาง
   // เข้าถึงผ่านปุ่ม "Config Input" เลย ต้องมีทางเข้าตรงนี้เสมอเมื่อเปิดใช้งาน "io" ไว้
   void _openIoOutputConfig() {
-    Navigator.push(context, MaterialPageRoute(builder: (_) => IoSetupPage(baseUrl: _baseUrl)));
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => IoSetupPage(baseUrl: _baseUrl)),
+    );
   }
 
   // =====================================================
@@ -308,89 +386,684 @@ class _dashboardPageState extends State<dashboardPage> {
   // =====================================================
   @override
   Widget build(BuildContext context) {
+    final isAp = _infoData?['mode'] == "AP";
+    final detected = detectMode(_currentInput, _enabledOutputs);
     return PopScope(
       canPop: false,
       child: Scaffold(
         appBar: AppBar(
           title: const Text("Dashboard"),
-          actions: [IconButton(icon: const Icon(Icons.refresh), onPressed: _refreshAll)],
+          actions: [
+            IconButton(
+              icon: const Icon(Icons.refresh),
+              tooltip: "รีเฟรช",
+              onPressed: _refreshAll,
+            ),
+          ],
         ),
         body: RefreshIndicator(
           onRefresh: _refreshAll,
           child: ListView(
             padding: const EdgeInsets.all(16),
             children: [
-              _buildInfoDeviceCard(
-                title: "ข้อมูลอุปกรณ์",
-                loading: _loadingDevice,
-                error: _deviceError,
-                data: _infoDevice,
-              ),
-              const SizedBox(height: 16),
-              _buildSectionCard(title: "ข้อมูลการเชื่อมต่อ", loading: _loadingInfo, error: _infoError, data: _infoData),
+              _buildHeaderCard(isAp),
               const SizedBox(height: 16),
 
-              // ── ปุ่มตามสถานะ WiFi mode ──────────────────────
-              if (_infoData?['mode'] == "AP") ...[
-                _buildWifiConnectionButton(),
-                ListTile(
-                  leading: const Icon(Icons.restart_alt, color: Colors.orange),
-                  title: const Text("Restart อุปกรณ์"),
-                  subtitle: const Text("รีสตาร์ทใหม่ ไม่ล้างค่าที่ตั้งไว้"),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: _restartDevice,
-                ),
-              ] else ...[
-                // ปุ่ม config — แสดงเฉพาะ STA mode (เชื่อม router แล้ว)
-                if (showConfigButton) ...[
-                  _buildInputTypeCard(),
-                  const SizedBox(height: 8),
-                  _buildConfigButton(
-                    icon: Icons.settings_input_component,
-                    label: "Config ${_kAvailableInputTypes[_currentInput] ?? _currentInput} Input",
-                    onTap: _openInputConfig,
+              if (isAp) ...[
+                _sectionLabel("เริ่มต้นใช้งาน"),
+                _tileGrid([
+                  _actionTile(
+                    icon: Icons.wifi,
+                    label: "เชื่อมต่อ Wi-Fi",
+                    caption: "ต่อเข้า Router",
+                    color: kBrandOrange,
+                    onTap: _openWifiSetup,
                   ),
-                  const SizedBox(height: 16),
-                  _buildOutputTypeCard(),
-                  const SizedBox(height: 8),
-                  _buildConfigButton(
-                    icon: Icons.settings_input_antenna,
-                    label: "Config Output",
+                  _actionTile(
+                    icon: Icons.tune,
+                    label: "โหมดการทำงาน",
+                    caption: "ตั้งล่วงหน้าได้",
+                    color: kBrandOrange,
+                    onTap: _openModeSelect,
+                  ),
+                ]),
+                const SizedBox(height: 12),
+                _tileGrid([
+                  _actionTile(
+                    icon: Icons.restart_alt,
+                    label: "Restart",
+                    caption: "ไม่ล้างค่าที่ตั้งไว้",
+                    color: kMidGray,
+                    onTap: _restartDevice,
+                  ),
+                ]),
+              ] else if (showConfigButton) ...[
+                _buildCurrentModeCard(detected.mode),
+                const SizedBox(height: 16),
+                _sectionLabel("ข้อมูล"),
+                Card(
+                  margin: EdgeInsets.zero,
+                  clipBehavior: Clip.antiAlias,
+                  child: ListTile(
+                    leading: CircleAvatar(
+                      backgroundColor: kBrandOrange.withValues(alpha: 0.12),
+                      child: const Icon(Icons.sensors, color: kBrandOrange),
+                    ),
+                    title: const Text(
+                      "ดูค่าที่อ่านจาก Input",
+                      style: TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    subtitle: const Text(
+                      "กดเพื่อดูค่าล่าสุด (อัปเดตอัตโนมัติ)",
+                    ),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: _showLiveSheet,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                _sectionLabel("ตั้งค่า"),
+                _tileGrid([
+                  _actionTile(
+                    icon: Icons.tune,
+                    label: "โหมดการทำงาน",
+                    caption: "Gateway / Converter / I/O",
+                    color: kBrandOrange,
+                    onTap: _openModeSelect,
+                  ),
+                  _actionTile(
+                    icon: Icons.cloud_upload,
+                    label: "ส่งข้อมูลออก",
+                    caption: "API, MQTT, อื่น ๆ",
+                    color: kDarkGray,
                     onTap: _openOutputConfig,
                   ),
-                  const SizedBox(height: 8),
-                  // LoRa input ยังเป็น TODO ฝั่ง firmware (poll() คืน false เสมอ) — เพิ่มปุ่ม
-                  // config ให้ตอนที่ implement Input class เสร็จแล้ว (IOInput ก็ยังเป็น TODO
-                  // เหมือนกัน แต่ IOOutput implement แล้ว จึงมีปุ่ม Config ด้านล่างนี้ให้)
-
-                  // ปุ่มสำรองสำหรับตั้งค่า CAN Bus (TX mapping + bus settings) เมื่อเปิดใช้
-                  // "CAN" เป็น Output แต่ Input ปัจจุบันไม่ใช่ "can" (ปุ่ม Config Input ด้านบน
-                  // จะพาไปหน้า Input ของ input ปัจจุบันแทน เข้าไม่ถึงหน้า CAN)
-                  if (_enabledOutputs.contains('can') && _currentInput != 'can') ...[
-                    _buildConfigButton(
-                      icon: Icons.settings_input_hdmi,
-                      label: "Config CAN Bus Output",
-                      onTap: _openCanOutputConfig,
-                    ),
-                    const SizedBox(height: 8),
-                  ],
-
-                  // ปุ่มสำรองสำหรับตั้งค่า IO (input mapping + output rules อยู่หน้าเดียวกันใน
-                  // IoSetupPage) เมื่อเปิดใช้ "io" เป็น Output แต่ Input ปัจจุบันไม่ใช่ "io" —
-                  // เหตุผลเดียวกับปุ่ม CAN ด้านบน (ปุ่ม Config Input จะพาไปหน้า Input ปัจจุบันแทน)
-                  if (_enabledOutputs.contains('io') && _currentInput != 'io') ...[
-                    _buildConfigButton(icon: Icons.toggle_on, label: "Config IO Output", onTap: _openIoOutputConfig),
-                    const SizedBox(height: 8),
-                  ],
-                ],
-                _buildMaintenanceCard(),
+                ]),
                 const SizedBox(height: 16),
-                // _buildLogoutButton(),
+                _sectionLabel("บำรุงรักษา"),
+                _tileGrid([
+                  _actionTile(
+                    icon: Icons.restart_alt,
+                    label: "Restart",
+                    caption: "ไม่ล้างค่าที่ตั้งไว้",
+                    color: kMidGray,
+                    onTap: _restartDevice,
+                  ),
+                  _actionTile(
+                    icon: Icons.settings_backup_restore,
+                    label: "Reset Wi-Fi",
+                    caption: "กลับเข้าโหมด AP",
+                    color: Colors.red,
+                    onTap: _resetDevice,
+                  ),
+                ]),
+                const SizedBox(height: 16),
+                _buildAdvancedCard(),
               ],
-              _buildLogoutButton(),
+              const SizedBox(height: 16),
+              _tileGrid([
+                _actionTile(
+                  icon: Icons.home,
+                  label: "กลับเมนูหลัก",
+                  caption: "เลือกอุปกรณ์ใหม่",
+                  color: Colors.blueGrey,
+                  onTap: _backToMenu,
+                ),
+                _actionTile(
+                  icon: Icons.info_outline,
+                  label: "ข้อมูลอุปกรณ์",
+                  caption: "รายละเอียดทั้งหมด",
+                  color: Colors.blueGrey,
+                  onTap: _showInfoSheet,
+                ),
+              ]),
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  // ── Actions ─────────────────────────────────────────
+  void _backToMenu() => Navigator.pushAndRemoveUntil(
+    context,
+    MaterialPageRoute(builder: (_) => const MenuPage()),
+    (route) => false,
+  );
+
+  Future<void> _openModeSelect() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) =>
+            ModeSelectPage(baseUrl: _baseUrl, isAp: _infoData?['mode'] == "AP"),
+      ),
+    );
+    if (mounted) _loadMode();
+  }
+
+  Future<void> _openWifiSetup() async {
+    final newIp = await Navigator.push<String>(
+      context,
+      MaterialPageRoute(builder: (_) => const WifiSetupPage()),
+    );
+    if (newIp == null || newIp.isEmpty || !mounted) return;
+    setState(() {
+      _baseUrl = 'http://$newIp';
+      showConfigButton = true;
+    });
+    await _refreshAll();
+  }
+
+  // แสดงค่าที่อ่านจาก Input เมื่อกดปุ่ม (อัปเดตทุก 2 วินาทีขณะเปิดอยู่)
+  void _showLiveSheet() {
+    _loadLive();
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.5,
+        maxChildSize: 0.9,
+        builder: (_, controller) => _LiveSheetBody(
+          controller: controller,
+          refresh: _loadLive,
+          build: _buildLiveCard,
+        ),
+      ),
+    );
+  }
+
+  void _showInfoSheet() {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.6,
+        maxChildSize: 0.9,
+        builder: (_, controller) => ListView(
+          controller: controller,
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+          children: [
+            _buildSectionCard(
+              title: "ข้อมูลอุปกรณ์",
+              loading: _loadingDevice,
+              error: _deviceError,
+              data: _infoDevice,
+            ),
+            const SizedBox(height: 12),
+            _buildSectionCard(
+              title: "ข้อมูลการเชื่อมต่อ",
+              loading: _loadingInfo,
+              error: _infoError,
+              data: _infoData,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // =====================================================
+  // Redesigned widgets (icon-first)
+  // =====================================================
+  Widget _sectionLabel(String text) => Padding(
+    padding: const EdgeInsets.only(left: 4, bottom: 8),
+    child: Text(
+      text,
+      style: TextStyle(
+        fontWeight: FontWeight.w600,
+        color: Colors.grey.shade700,
+      ),
+    ),
+  );
+
+  /// แถวละ 2 ปุ่ม สูงเท่ากัน
+  Widget _tileGrid(List<Widget> tiles) {
+    return IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (var i = 0; i < tiles.length; i++) ...[
+            if (i > 0) const SizedBox(width: 12),
+            Expanded(child: tiles[i]),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _actionTile({
+    required IconData icon,
+    required String label,
+    required String caption,
+    required Color color,
+    required VoidCallback onTap,
+  }) {
+    return Semantics(
+      button: true,
+      label: label,
+      child: Card(
+        margin: EdgeInsets.zero,
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          // minHeight เผื่อที่ให้คำอธิบายขึ้นบรรทัดที่ 2 ได้ (กัน overflow เมื่อ IntrinsicHeight วัดต่ำกว่าจริง)
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 156),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  CircleAvatar(
+                    radius: 28,
+                    backgroundColor: color.withValues(alpha: 0.12),
+                    child: Icon(icon, size: 30, color: color),
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    label,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    caption,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildHeaderCard(bool isAp) {
+    final name =
+        _infoDevice?['effective_name']?.toString() ??
+        _infoDevice?['name']?.toString();
+    final id = _infoDevice?['id']?.toString();
+    final ssid = _infoData?['ssid']?.toString();
+    final ip = _infoData?['ip']?.toString();
+    final online = !_loadingInfo && _infoError == null && _infoData != null;
+    final statusColor = online
+        ? Colors.green.shade700
+        : (_loadingInfo ? kMidGray : Colors.red);
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const CircleAvatar(
+                  radius: 26,
+                  child: Icon(Icons.memory, size: 28),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _loadingDevice
+                            ? "กำลังโหลด..."
+                            : (name ?? "ไม่ทราบชื่ออุปกรณ์"),
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 18,
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      if (id != null)
+                        Text(
+                          id,
+                          style: TextStyle(
+                            color: Theme.of(
+                              context,
+                            ).colorScheme.onSurfaceVariant,
+                            fontSize: 12,
+                            fontFamily: 'monospace',
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                IconButton.filledTonal(
+                  icon: const Icon(Icons.edit),
+                  tooltip: "แก้ไขชื่ออุปกรณ์",
+                  onPressed: (_loadingDevice || _infoDevice == null)
+                      ? null
+                      : () {
+                          final unset =
+                              _infoDevice!['effective_name'] ==
+                              _infoDevice!['id'];
+                          _showEditDeviceNameDialog(
+                            currentName: unset
+                                ? ''
+                                : (_infoDevice!['name']?.toString() ?? ''),
+                          );
+                        },
+                ),
+              ],
+            ),
+            if (_deviceError != null || _infoError != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                _deviceError ?? _infoError!,
+                style: const TextStyle(color: Colors.red),
+              ),
+            ],
+            const SizedBox(height: 14),
+            // ป้ายสถานะใหญ่ — เห็นทันทีว่าออนไลน์หรือไม่
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              decoration: BoxDecoration(
+                color: statusColor.withValues(alpha: 0.10),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    online ? Icons.check_circle : Icons.error_outline,
+                    color: statusColor,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      online
+                          ? "ออนไลน์"
+                          : (_loadingInfo ? "กำลังเชื่อมต่อ..." : "ไม่ตอบสนอง"),
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 16,
+                        color: statusColor,
+                      ),
+                    ),
+                  ),
+                  Icon(
+                    isAp ? Icons.wifi_tethering : Icons.wifi,
+                    size: 18,
+                    color: isAp ? kBrandOrange : kDarkGray,
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    isAp ? "AP" : "STA",
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      color: isAp ? kBrandOrange : kDarkGray,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 10),
+            // ช่องข้อมูล 2 คอลัมน์: หัวข้อเล็กอยู่บน ค่าอยู่ล่าง
+            IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(
+                    child: _infoCell(Icons.router, "Wi-Fi (SSID)", ssid),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _infoCell(Icons.lan, "IP Address", ip, mono: true),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 10),
+            _infoCell(
+              isAp ? Icons.wifi_tethering : Icons.hub,
+              "การเชื่อมต่อ",
+              isAp ? "AP — ยังไม่ต่อ Router" : "STA — ต่อ Router แล้ว",
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _infoCell(
+    IconData icon,
+    String label,
+    String? value, {
+    bool mono = false,
+  }) {
+    final cs = Theme.of(context).colorScheme;
+    final empty = value == null || value.isEmpty;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: cs.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: cs.outlineVariant),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 16, color: kBrandOrange),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  label,
+                  style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            empty ? "—" : value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+              color: empty ? cs.outline : cs.onSurface,
+              fontFamily: mono ? 'monospace' : null,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  static IconData _modeIcon(OpMode m) {
+    switch (m) {
+      case OpMode.gateway:
+        return Icons.cloud_upload;
+      case OpMode.converter:
+        return Icons.swap_horiz;
+      case OpMode.io:
+        return Icons.toggle_on;
+      case OpMode.custom:
+        return Icons.settings_applications;
+    }
+  }
+
+  Widget _buildCurrentModeCard(OpMode mode) {
+    return Card(
+      color: Theme.of(context).colorScheme.primaryContainer,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: _openModeSelect,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Row(
+            children: [
+              CircleAvatar(radius: 26, child: Icon(_modeIcon(mode), size: 28)),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      "โหมดที่ใช้งานอยู่",
+                      style: TextStyle(fontSize: 12),
+                    ),
+                    Text(
+                      _loadingMode ? "กำลังโหลด..." : modeTitle(mode),
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 18,
+                      ),
+                    ),
+                    if (_modeError != null)
+                      Text(
+                        _modeError!,
+                        style: const TextStyle(color: Colors.red, fontSize: 12),
+                      ),
+                  ],
+                ),
+              ),
+              const Icon(Icons.chevron_right),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLiveCard() {
+    final appOn = _enabledOutputs.contains('app');
+    Widget body;
+    if (_loadingMode) {
+      body = const Center(child: CircularProgressIndicator());
+    } else if (!appOn) {
+      body = Row(
+        children: [
+          const Expanded(
+            child: Text(
+              "ยังไม่ได้เปิดการดูค่าในแอป",
+              style: TextStyle(color: Colors.grey),
+            ),
+          ),
+          FilledButton.icon(
+            onPressed: _savingMode ? null : () => _toggleOutput('app', true),
+            icon: const Icon(Icons.visibility),
+            label: const Text("เปิด"),
+          ),
+        ],
+      );
+    } else if (!_liveHasData) {
+      body = const Text(
+        "ยังไม่มีข้อมูล — รอรอบอ่านถัดไป",
+        style: TextStyle(color: Colors.grey),
+      );
+    } else if (_liveFields.isEmpty) {
+      body = const Text(
+        "อ่านได้ 0 field",
+        style: TextStyle(color: Colors.grey),
+      );
+    } else {
+      body = Column(
+        children: [
+          for (final e in _liveFields.entries)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(e.key, style: const TextStyle(color: Colors.grey)),
+                  Text(
+                    "${e.value}",
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w600,
+                      fontSize: 16,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      );
+    }
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.sensors, color: Colors.green),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    "ค่าที่อ่านจาก Input (${_kAvailableInputTypes[_currentInput] ?? _currentInput})",
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                ),
+                if (_liveAgeMs != null && appOn)
+                  Text(
+                    "${(_liveAgeMs! / 1000).toStringAsFixed(0)} วิ ที่แล้ว",
+                    style: const TextStyle(color: Colors.grey, fontSize: 12),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            body,
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAdvancedCard() {
+    return Card(
+      child: ExpansionTile(
+        leading: const Icon(Icons.settings_applications),
+        title: const Text("ขั้นสูง (Input / Output)"),
+        childrenPadding: const EdgeInsets.all(8),
+        shape: const Border(),
+        collapsedShape: const Border(),
+        children: [
+          _buildInputTypeCard(),
+          const SizedBox(height: 8),
+          _buildConfigButton(
+            icon: Icons.settings_input_component,
+            label:
+                "Config ${_kAvailableInputTypes[_currentInput] ?? _currentInput} Input",
+            onTap: _openInputConfig,
+          ),
+          const SizedBox(height: 16),
+          _buildOutputTypeCard(),
+          const SizedBox(height: 8),
+          _buildConfigButton(
+            icon: Icons.settings_input_antenna,
+            label: "Config Output",
+            onTap: _openOutputConfig,
+          ),
+          if (_enabledOutputs.contains('can') && _currentInput != 'can') ...[
+            const SizedBox(height: 8),
+            _buildConfigButton(
+              icon: Icons.settings_input_hdmi,
+              label: "Config CAN Bus Output",
+              onTap: _openCanOutputConfig,
+            ),
+          ],
+          if (_enabledOutputs.contains('io') && _currentInput != 'io') ...[
+            const SizedBox(height: 8),
+            _buildConfigButton(
+              icon: Icons.toggle_on,
+              label: "Config IO Output",
+              onTap: _openIoOutputConfig,
+            ),
+          ],
+        ],
       ),
     );
   }
@@ -410,7 +1083,10 @@ class _dashboardPageState extends State<dashboardPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+            Text(
+              title,
+              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+            ),
             const SizedBox(height: 12),
             if (loading)
               const Center(child: CircularProgressIndicator())
@@ -437,71 +1113,6 @@ class _dashboardPageState extends State<dashboardPage> {
     );
   }
 
-  Widget _buildInfoDeviceCard({
-    required String title,
-    required bool loading,
-    required String? error,
-    required Map<String, dynamic>? data,
-  }) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Text(title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-                IconButton(
-                  icon: const Icon(Icons.edit, size: 16),
-                  tooltip: "แก้ไขชื่ออุปกรณ์",
-                  onPressed: (loading || data == null)
-                      ? null
-                      : () => _showEditDeviceNameDialog(currentName: data['name']?.toString() ?? ''),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            if (loading)
-              const Center(child: CircularProgressIndicator())
-            else if (error != null)
-              Text(error, style: const TextStyle(color: Colors.red))
-            else if (data == null || data.isEmpty)
-              const Text("ไม่มีข้อมูล")
-            else
-              ...data.entries.map((e) {
-                final isNameField = e.key == 'name';
-                final isUnset = isNameField && data['effective_name'] == data['id'];
-
-                Widget valueWidget = Text(
-                  isUnset ? "แก้ไข" : "${e.value}",
-                  style: isUnset ? const TextStyle(color: Colors.blue, decoration: TextDecoration.underline) : null,
-                );
-
-                if (isNameField) {
-                  valueWidget = InkWell(
-                    onTap: () => _showEditDeviceNameDialog(currentName: isUnset ? '' : e.value?.toString() ?? ''),
-                    child: valueWidget,
-                  );
-                }
-
-                return Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(e.key, style: const TextStyle(color: Colors.grey)),
-                      valueWidget,
-                    ],
-                  ),
-                );
-              }),
-          ],
-        ),
-      ),
-    );
-  }
-
   Widget _buildOutputTypeCard() {
     return Card(
       child: Padding(
@@ -509,7 +1120,10 @@ class _dashboardPageState extends State<dashboardPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text("Output ที่เปิดใช้งาน", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+            const Text(
+              "Output ที่เปิดใช้งาน",
+              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+            ),
             const SizedBox(height: 4),
             const Text(
               "เลือกได้มากกว่า 1 อย่างพร้อมกัน ไม่ผูกกับ Input ที่เลือกไว้ด้านบน — "
@@ -527,7 +1141,9 @@ class _dashboardPageState extends State<dashboardPage> {
                   contentPadding: EdgeInsets.zero,
                   title: Text(e.value),
                   value: _enabledOutputs.contains(e.key),
-                  onChanged: _savingMode ? null : (v) => _toggleOutput(e.key, v),
+                  onChanged: _savingMode
+                      ? null
+                      : (v) => _toggleOutput(e.key, v),
                 ),
               ),
             ],
@@ -544,7 +1160,10 @@ class _dashboardPageState extends State<dashboardPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text("ประเภท Input", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+            const Text(
+              "ประเภท Input",
+              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+            ),
             const SizedBox(height: 4),
             const Text(
               "เลือกได้ทีละอย่าง (Input เป็น mutually exclusive) — บันทึกแล้วต้อง restart อุปกรณ์เพื่อให้มีผลจริง",
@@ -559,15 +1178,28 @@ class _dashboardPageState extends State<dashboardPage> {
                 const SizedBox(height: 8),
               ],
               DropdownButtonFormField<String>(
-                initialValue: _kAvailableInputTypes.containsKey(_currentInput) ? _currentInput : null,
-                decoration: const InputDecoration(border: OutlineInputBorder(), isDense: true),
-                hint: Text(_currentInput), // เผื่อ device ตั้งเป็น lora/io ที่แอปยังไม่รองรับหน้า config
+                initialValue: _kAvailableInputTypes.containsKey(_currentInput)
+                    ? _currentInput
+                    : null,
+                decoration: const InputDecoration(
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                ),
+                hint: Text(
+                  _currentInput,
+                ), // เผื่อ device ตั้งเป็น lora/io ที่แอปยังไม่รองรับหน้า config
                 items: _kAvailableInputTypes.entries
-                    .map((e) => DropdownMenuItem(value: e.key, child: Text(e.value)))
+                    .map(
+                      (e) =>
+                          DropdownMenuItem(value: e.key, child: Text(e.value)),
+                    )
                     .toList(),
                 onChanged: _savingMode ? null : _changeInputType,
               ),
-              if (_savingMode) ...[const SizedBox(height: 8), const LinearProgressIndicator()],
+              if (_savingMode) ...[
+                const SizedBox(height: 8),
+                const LinearProgressIndicator(),
+              ],
             ],
           ],
         ),
@@ -575,9 +1207,18 @@ class _dashboardPageState extends State<dashboardPage> {
     );
   }
 
-  Widget _buildConfigButton({required IconData icon, required String label, required VoidCallback onTap}) {
+  Widget _buildConfigButton({
+    required IconData icon,
+    required String label,
+    required VoidCallback onTap,
+  }) {
     return Card(
-      child: ListTile(leading: Icon(icon), title: Text(label), trailing: const Icon(Icons.chevron_right), onTap: onTap),
+      child: ListTile(
+        leading: Icon(icon),
+        title: Text(label),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: onTap,
+      ),
     );
   }
 
@@ -587,30 +1228,6 @@ class _dashboardPageState extends State<dashboardPage> {
   //   Reset    → POST /api/reset_wifi ล้างค่า WiFi แล้วรีบูตกลับเข้าโหมด AP
   //              (การตั้งค่า Input/Output อื่น ๆ ไม่ถูกล้าง)
   // =====================================================
-  Widget _buildMaintenanceCard() {
-    return Card(
-      child: Column(
-        children: [
-          ListTile(
-            leading: const Icon(Icons.restart_alt, color: Colors.orange),
-            title: const Text("Restart อุปกรณ์"),
-            subtitle: const Text("รีสตาร์ทใหม่ ไม่ล้างค่าที่ตั้งไว้"),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: _restartDevice,
-          ),
-          const Divider(height: 1),
-          ListTile(
-            leading: const Icon(Icons.settings_backup_restore, color: Colors.red),
-            title: const Text("Reset อุปกรณ์"),
-            subtitle: const Text("ล้างค่า WiFi แล้วกลับเข้าโหมด AP"),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: _resetDevice,
-          ),
-        ],
-      ),
-    );
-  }
-
   Future<bool?> _confirmDialog({
     required String title,
     required String message,
@@ -623,7 +1240,10 @@ class _dashboardPageState extends State<dashboardPage> {
         title: Text(title),
         content: Text(message),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text("ยกเลิก")),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text("ยกเลิก"),
+          ),
           FilledButton(
             style: FilledButton.styleFrom(backgroundColor: confirmColor),
             onPressed: () => Navigator.pop(ctx, true),
@@ -641,11 +1261,13 @@ class _dashboardPageState extends State<dashboardPage> {
           "อุปกรณ์จะรีสตาร์ททันที การตั้งค่าทั้งหมดยังอยู่ครบ\n"
           "จะเสียการเชื่อมต่อชั่วคราวประมาณ 10-20 วินาที",
       confirmLabel: "Restart",
-      confirmColor: Colors.orange,
+      confirmColor: kBrandOrange,
     );
     if (confirmed != true || !mounted) return;
     try {
-      final res = await http.post(Uri.parse('$_baseUrl/api/restart')).timeout(_timeout);
+      final res = await http
+          .post(Uri.parse('$_baseUrl/api/restart'))
+          .timeout(_timeout);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -659,12 +1281,14 @@ class _dashboardPageState extends State<dashboardPage> {
     } on TimeoutException {
       // ESP32 อาจรีบูตก่อนตอบกลับ ถือว่าปกติ
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text("สั่ง Restart แล้ว — อุปกรณ์กำลังรีบูต")));
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text("สั่ง Restart แล้ว — อุปกรณ์กำลังรีบูต")),
+      );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('เกิดข้อผิดพลาด: $e')));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('เกิดข้อผิดพลาด: $e')));
     }
   }
 
@@ -680,7 +1304,9 @@ class _dashboardPageState extends State<dashboardPage> {
     );
     if (confirmed != true || !mounted) return;
     try {
-      final res = await http.post(Uri.parse('$_baseUrl/api/reset_wifi')).timeout(_timeout);
+      final res = await http
+          .post(Uri.parse('$_baseUrl/api/reset_wifi'))
+          .timeout(_timeout);
       if (!mounted) return;
       final data = jsonDecode(res.body) as Map<String, dynamic>?;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -694,49 +1320,17 @@ class _dashboardPageState extends State<dashboardPage> {
       );
     } on TimeoutException {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text("Reset แล้ว — อุปกรณ์กำลังรีบูตเข้าโหมด AP")));
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text("Reset แล้ว — อุปกรณ์กำลังรีบูตเข้าโหมด AP"),
+        ),
+      );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('เกิดข้อผิดพลาด: $e')));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('เกิดข้อผิดพลาด: $e')));
     }
-  }
-
-  Widget _buildLogoutButton() {
-    return Card(
-      child: ListTile(
-        leading: const Icon(Icons.logout),
-        title: const Text("Back to menu"),
-        trailing: const Icon(Icons.chevron_right),
-        onTap: () => Navigator.pushAndRemoveUntil(
-          context,
-          MaterialPageRoute(builder: (_) => const MenuPage()),
-          (route) => false,
-        ),
-      ),
-    );
-  }
-
-  Widget _buildWifiConnectionButton() {
-    return Card(
-      child: ListTile(
-        leading: const Icon(Icons.wifi),
-        title: const Text("Wifi Connection"),
-        trailing: const Icon(Icons.chevron_right),
-        onTap: () async {
-          final newIp = await Navigator.push<String>(context, MaterialPageRoute(builder: (_) => const WifiSetupPage()));
-          print("==== new IP ====");
-          print(newIp ?? "no return IP");
-          if (newIp == null || newIp.isEmpty || !mounted) return;
-          setState(() {
-            _baseUrl = 'http://$newIp';
-            showConfigButton = true;
-          });
-          await _refreshAll();
-        },
-      ),
-    );
   }
 
   // =====================================================
@@ -765,23 +1359,29 @@ class _dashboardPageState extends State<dashboardPage> {
                     border: OutlineInputBorder(),
                   ),
                   validator: (value) {
-                    if (value == null || value.trim().isEmpty) return 'กรุณากรอกชื่อ';
+                    if (value == null || value.trim().isEmpty)
+                      return 'กรุณากรอกชื่อ';
                     return null;
                   },
                 ),
               ),
               actions: [
                 TextButton(
-                  onPressed: submitting ? null : () => Navigator.pop(dialogContext),
+                  onPressed: submitting
+                      ? null
+                      : () => Navigator.pop(dialogContext),
                   child: const Text("ยกเลิก"),
                 ),
                 FilledButton(
                   onPressed: submitting
                       ? null
                       : () async {
-                          if (!(formKey.currentState?.validate() ?? false)) return;
+                          if (!(formKey.currentState?.validate() ?? false))
+                            return;
                           setDialogState(() => submitting = true);
-                          final ok = await _submitDeviceName(controller.text.trim());
+                          final ok = await _submitDeviceName(
+                            controller.text.trim(),
+                          );
                           if (!dialogContext.mounted) return;
                           if (ok) {
                             Navigator.pop(dialogContext);
@@ -790,7 +1390,11 @@ class _dashboardPageState extends State<dashboardPage> {
                           }
                         },
                   child: submitting
-                      ? const SizedBox(height: 16, width: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                      ? const SizedBox(
+                          height: 16,
+                          width: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
                       : const Text("บันทึก"),
                 ),
               ],
@@ -816,19 +1420,70 @@ class _dashboardPageState extends State<dashboardPage> {
       final success = data?['success'] == true;
 
       if (res.statusCode == 200 && success) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("เปลี่ยนชื่ออุปกรณ์สำเร็จ")));
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text("เปลี่ยนชื่ออุปกรณ์สำเร็จ")),
+        );
         await _loadDevice();
         return true;
       } else {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(data?['message']?.toString() ?? 'เปลี่ยนชื่อไม่สำเร็จ')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              data?['message']?.toString() ?? 'เปลี่ยนชื่อไม่สำเร็จ',
+            ),
+          ),
+        );
         return false;
       }
     } catch (e) {
       if (!mounted) return false;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('เกิดข้อผิดพลาด: $e')));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('เกิดข้อผิดพลาด: $e')));
       return false;
     }
+  }
+}
+
+/// เนื้อหา bottom sheet ค่า Input — rebuild ทุก 2 วินาทีให้เห็นค่าล่าสุดจาก state ของ Dashboard
+class _LiveSheetBody extends StatefulWidget {
+  const _LiveSheetBody({
+    required this.controller,
+    required this.refresh,
+    required this.build,
+  });
+  final ScrollController controller;
+  final Future<void> Function() refresh;
+  final Widget Function() build;
+
+  @override
+  State<_LiveSheetBody> createState() => _LiveSheetBodyState();
+}
+
+class _LiveSheetBodyState extends State<_LiveSheetBody> {
+  Timer? _t;
+
+  @override
+  void initState() {
+    super.initState();
+    _t = Timer.periodic(const Duration(seconds: 2), (_) async {
+      await widget.refresh();
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _t?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      controller: widget.controller,
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+      children: [widget.build()],
+    );
   }
 }

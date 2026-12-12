@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:ftconfig/widgets/setup_widgets.dart';
+
 import 'package:http/http.dart' as http;
 
 // =====================================================
@@ -319,188 +321,124 @@ class _TcpSetupPageState extends State<TcpSetupPage> {
   // =====================================================
 
   Widget _buildConnectionCard() {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+    if (_loadingConfig) {
+      return const SetupSection(
+        icon: Icons.lan,
+        title: "การเชื่อมต่อ Modbus TCP",
+        children: [Center(child: Padding(padding: EdgeInsets.all(12), child: CircularProgressIndicator()))],
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (_configError != null) InfoBox(_configError!, error: true),
+        SetupSection(
+          icon: Icons.lan,
+          title: "ปลายทาง (Network)",
+          subtitle: "อุปกรณ์ Modbus TCP ใน LAN เดียวกัน เช่น PLC / gateway",
           children: [
-            const Text("การเชื่อมต่อ Modbus TCP", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-            const SizedBox(height: 4),
-            const Text(
-              "เชื่อมต่อไปยังอุปกรณ์ Modbus TCP ผ่านเครือข่าย LAN เดียวกัน (เช่น PLC / gateway ที่รองรับ Modbus TCP)",
-              style: TextStyle(color: Colors.grey, fontSize: 12),
-            ),
-            const SizedBox(height: 12),
-            if (_loadingConfig)
-              const Center(child: CircularProgressIndicator())
-            else ...[
-              if (_configError != null) ...[
-                Text(_configError!, style: const TextStyle(color: Colors.red)),
-                const SizedBox(height: 8),
-              ],
-              Row(children: [
-                Expanded(flex: 3, child: TextField(controller: _hostController,
-                    decoration: const InputDecoration(labelText: "Host / IP อุปกรณ์", hintText: "192.168.1.100", border: OutlineInputBorder()))),
-                const SizedBox(width: 8),
-                Expanded(child: TextField(controller: _portController, keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(labelText: "Port", hintText: "502", border: OutlineInputBorder()))),
-              ]),
-              const SizedBox(height: 12),
-              Row(children: [
-                Expanded(child: TextField(controller: _unitIdController, keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(labelText: "Unit ID (Slave ID)", border: OutlineInputBorder()))),
-                const SizedBox(width: 8),
-                Expanded(child: DropdownButtonFormField<int>(
-                  initialValue: _functionCode,
-                  isExpanded:  true,
-                  decoration: const InputDecoration(labelText: "Function Code", border: OutlineInputBorder()),
-                  items: const [
-                    DropdownMenuItem(value: 3, child: Text("FC3 (Holding)")),
-                    DropdownMenuItem(value: 4, child: Text("FC4 (Input)")),
-                  ],
-                  onChanged: (v) => setState(() => _functionCode = v ?? 3),
-                )),
-              ]),
-              const SizedBox(height: 12),
-              TextField(controller: _pollIntervalController, keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(
-                    labelText: "Poll Interval (ms)", helperText: "ความถี่ในการอ่านค่า+ส่งข้อมูลอัตโนมัติ",
-                    border: OutlineInputBorder())),
-              const SizedBox(height: 16),
-              SizedBox(width: double.infinity,
-                child: ElevatedButton.icon(
-                  onPressed: _savingConfig ? null : _saveConfig,
-                  icon: _savingConfig
-                      ? const SizedBox(height: 16, width: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                      : const Icon(Icons.save),
-                  label: const Text("บันทึกการตั้งค่า"),
-                )),
-            ],
+            FieldRow([
+              TextField(controller: _hostController,
+                  decoration: fieldDeco("Host / IP", hint: "192.168.1.100", icon: Icons.dns)),
+              TextField(controller: _portController, keyboardType: TextInputType.number,
+                  decoration: fieldDeco("Port", hint: "502")),
+            ], flex: const [3, 2]),
           ],
         ),
-      ),
+        const SizedBox(height: 12),
+        SetupSection(
+          icon: Icons.schedule,
+          title: "การอ่านค่า Modbus",
+          subtitle: "Unit ID, Function Code และความถี่ในการอ่าน",
+          children: [
+            FieldRow([
+              TextField(controller: _unitIdController, keyboardType: TextInputType.number,
+                  decoration: fieldDeco("Unit ID")),
+              DropdownButtonFormField<int>(
+                initialValue: _functionCode,
+                isExpanded: true,
+                decoration: fieldDeco("Function Code"),
+                items: const [
+                  DropdownMenuItem(value: 3, child: Text("FC3 (Holding)")),
+                  DropdownMenuItem(value: 4, child: Text("FC4 (Input)")),
+                ],
+                onChanged: (v) => setState(() => _functionCode = v ?? 3),
+              ),
+            ]),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _pollIntervalController,
+              keyboardType: TextInputType.number,
+              decoration: fieldDeco("Poll Interval (ms)", helper: "ความถี่ในการอ่านค่า + ส่งข้อมูลอัตโนมัติ"),
+            ),
+            const SizedBox(height: 14),
+            SaveButton(label: "บันทึกการตั้งค่า", saving: _savingConfig, onPressed: _saveConfig),
+          ],
+        ),
+      ],
     );
   }
 
   Widget _buildRegistersCard() {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                const Text("Register Mapping", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-                IconButton(icon: const Icon(Icons.add_circle), tooltip: "เพิ่มแถว", onPressed: _addRegisterRow),
-              ],
-            ),
-            const SizedBox(height: 8),
-            if (_loadingRegisters)
-              const Center(child: CircularProgressIndicator())
-            else ...[
-              if (_registersError != null) ...[
-                Text(_registersError!, style: const TextStyle(color: Colors.red)),
-                const SizedBox(height: 8),
-              ],
-              if (_registerRows.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 8),
-                  child: Text("ยังไม่มี register — กด + เพื่อเพิ่ม", style: TextStyle(color: Colors.grey)),
-                ),
-              ..._registerRows.asMap().entries.map((e) => _buildRegisterRow(e.key, e.value)),
-              const SizedBox(height: 8),
-              SizedBox(width: double.infinity,
-                child: ElevatedButton.icon(
-                  onPressed: _savingRegisters ? null : _saveRegisters,
-                  icon: _savingRegisters
-                      ? const SizedBox(height: 16, width: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                      : const Icon(Icons.save),
-                  label: const Text("บันทึก Register ทั้งหมด"),
-                )),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildRegisterRow(int index, _RegisterRow row) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: Container(
-        padding: const EdgeInsets.all(8),
-        decoration: BoxDecoration(
-          border: Border.all(color: Colors.grey.shade300),
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: Column(
-          children: [
-            Row(children: [
-              Expanded(flex: 3, child: TextField(controller: row.labelController,
-                  decoration: const InputDecoration(labelText: "Label", hintText: "temperature", isDense: true))),
-              const SizedBox(width: 8),
-              Expanded(flex: 2, child: TextField(controller: row.addressController,
-                  decoration: const InputDecoration(labelText: "Address", hintText: "M100", isDense: true))),
-              IconButton(icon: const Icon(Icons.delete_outline, color: Colors.red),
-                  onPressed: () => _removeRegisterRow(index)),
-            ]),
-            const SizedBox(height: 8),
-            Row(children: [
-              Expanded(child: DropdownButtonFormField<String>(
-                initialValue: row.type, isExpanded: true,
-                decoration: const InputDecoration(labelText: "Type", isDense: true),
-                items: _dataTypes.map((t) => DropdownMenuItem(value: t, child: Text(t))).toList(),
-                onChanged: (v) => setState(() => row.type = v ?? 'uint16'),
+    return SetupSection(
+      icon: Icons.table_rows,
+      title: "Register Mapping",
+      subtitle: "จับคู่ Address ของอุปกรณ์ ↔ ชื่อ Key (${_registerRows.length} รายการ)",
+      children: [
+        if (_loadingRegisters)
+          const Center(child: Padding(padding: EdgeInsets.all(12), child: CircularProgressIndicator()))
+        else ...[
+          if (_registersError != null) InfoBox(_registersError!, error: true),
+          if (_registerRows.isEmpty)
+            const InfoBox("ยังไม่มี register — กด \"เพิ่ม Register\" ด้านล่าง"),
+          ..._registerRows.asMap().entries.map((e) => RegisterRowCard(
+                index: e.key,
+                label: e.value.labelController,
+                address: e.value.addressController,
+                scale: e.value.scaleController,
+                type: e.value.type,
+                types: _dataTypes,
+                swap: e.value.swapWords,
+                onType: (v) => setState(() => e.value.type = v),
+                onSwap: (v) => setState(() => e.value.swapWords = v),
+                onDelete: () => _removeRegisterRow(e.key),
               )),
-              const SizedBox(width: 8),
-              Expanded(child: TextField(controller: row.scaleController,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  decoration: const InputDecoration(labelText: "Scale", isDense: true))),
-              const SizedBox(width: 8),
-              Column(mainAxisSize: MainAxisSize.min, children: [
-                const Text("Swap", style: TextStyle(fontSize: 11, color: Colors.grey)),
-                Checkbox(value: row.swapWords, onChanged: (v) => setState(() => row.swapWords = v ?? false)),
-              ]),
-            ]),
-          ],
-        ),
-      ),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: _addRegisterRow,
+              icon: const Icon(Icons.add),
+              label: const Text("เพิ่ม Register"),
+            ),
+          ),
+          const SizedBox(height: 10),
+          SaveButton(label: "บันทึก Register ทั้งหมด", saving: _savingRegisters, onPressed: _saveRegisters),
+        ],
+      ],
     );
   }
 
   Widget _buildTestCard() {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text("ทดสอบ", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-            const SizedBox(height: 8),
-            const Text(
-              "สั่งให้ ESP32 อ่านค่าจาก Modbus TCP ตาม register ที่ตั้งไว้ทันที แล้วส่งออกไปยัง Output "
-              "ทุกตัวที่เปิดใช้งานไว้ (ตั้งค่าที่หน้า Dashboard/Config Output) โดยไม่ต้องรอ interval",
-              style: TextStyle(color: Colors.grey),
-            ),
-            const SizedBox(height: 12),
-            SizedBox(width: double.infinity,
-              child: ElevatedButton.icon(
-                onPressed: _testing ? null : _testPollNow,
-                icon: _testing
-                    ? const SizedBox(height: 16, width: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                    : const Icon(Icons.play_arrow),
-                label: Text(_testing ? "กำลังทดสอบ..." : "ทดสอบอ่านค่าตอนนี้"),
-              )),
-            if (_testResult != null) ...[
-              const SizedBox(height: 12),
-              Text(_testResult!),
-            ],
-          ],
+    return SetupSection(
+      icon: Icons.play_circle_outline,
+      title: "ทดสอบ",
+      subtitle: "อ่านค่าจาก Modbus TCP ทันที แล้วส่งไป Output ที่เปิดอยู่ (ไม่ต้องรอ interval)",
+      children: [
+        SizedBox(
+          width: double.infinity,
+          child: FilledButton.tonalIcon(
+            onPressed: _testing ? null : _testPollNow,
+            icon: _testing
+                ? const SizedBox(height: 16, width: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.play_arrow),
+            label: Text(_testing ? "กำลังทดสอบ..." : "ทดสอบอ่านค่าตอนนี้"),
+          ),
         ),
-      ),
+        if (_testResult != null) ...[
+          const SizedBox(height: 12),
+          InfoBox(_testResult!),
+        ],
+      ],
     );
   }
 }

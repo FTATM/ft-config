@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:ftconfig/theme.dart';
 import 'package:ftconfig/pages/menu.dart';
 import 'package:ftconfig/pages/wifiSetup.dart';
 import 'package:http/http.dart' as http;
@@ -227,7 +228,7 @@ class _InfomationPageState extends State<InfomationPage> {
 
                 Widget valueWidget = Text(
                   isUnset ? "แก้ไข" : "${e.value}",
-                  style: isUnset ? const TextStyle(color: Colors.blue, decoration: TextDecoration.underline) : null,
+                  style: isUnset ? const TextStyle(color: kBrandOrange, decoration: TextDecoration.underline) : null,
                 );
 
                 // ให้กดแก้ไขได้เฉพาะแถว "name" เท่านั้น (ไม่ว่าจะยังไม่ตั้งชื่อ หรือตั้งแล้วก็แก้ต่อได้)

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:ftconfig/theme.dart';
 import 'package:ftconfig/pages/configurationEsp32.dart';
 import 'package:ftconfig/pages/setupEsp32.dart';
 
@@ -22,7 +23,7 @@ class MenuPage extends StatelessWidget {
             const Icon(
               Icons.memory,
               size: 80,
-              color: Colors.blue,
+              color: kBrandOrange,
             ),
 
             const SizedBox(height: 16),

@@ -394,6 +394,7 @@ class _OutputSetupPageState extends State<OutputSetupPage> {
       "baud":      int.tryParse(_rs485OutBaudController.text.trim())    ?? 9600,
       "parity":    _rs485OutParity,
       "stop_bits": _rs485OutStopBits,
+      "data_bits": 8,
       "slave_id":  int.tryParse(_rs485OutSlaveIdController.text.trim()) ?? 1,
     };
     try {
@@ -977,6 +978,14 @@ class _OutputSetupPageState extends State<OutputSetupPage> {
               const SizedBox(height: 12),
               TextField(controller: _rs485OutBaudController, keyboardType: TextInputType.number,
                   decoration: const InputDecoration(labelText: "Baud Rate", border: OutlineInputBorder())),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<int>(
+                initialValue: 8,
+                decoration: const InputDecoration(
+                    labelText: "Data Bits", helperText: "firmware รองรับ 8 บิต", border: OutlineInputBorder()),
+                items: const [DropdownMenuItem(value: 8, child: Text("8"))],
+                onChanged: (_) {},
+              ),
               const SizedBox(height: 12),
               Row(children: [
                 Expanded(child: DropdownButtonFormField<String>(

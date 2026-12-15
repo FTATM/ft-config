@@ -155,8 +155,11 @@ class RegisterRowCard extends StatelessWidget {
     required this.onType,
     required this.onSwap,
     required this.onDelete,
+    this.extra,
   });
 
+  /// ส่วนเสริมที่แสดงต่อท้ายในกรอบเดียวกัน (เช่น ตั้งค่า FC อ่าน/เขียนของ RS485)
+  final Widget? extra;
   final int index;
   final TextEditingController label;
   final TextEditingController address;
@@ -237,6 +240,10 @@ class RegisterRowCard extends StatelessWidget {
                     ],
                   ),
                 ),
+                if (extra != null) ...[
+                  const Divider(height: 20),
+                  extra!,
+                ],
               ],
             ),
           ),

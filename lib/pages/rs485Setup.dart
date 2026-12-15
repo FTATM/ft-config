@@ -38,19 +38,27 @@ class _RegisterRow {
     String type = 'uint16',
     String scale = '1',
     bool swapWords = false,
+    this.readFc = 0,
+    this.writeFc = 0,
+    String writeAddress = '',
   })  : labelController = TextEditingController(text: label),
         addressController = TextEditingController(text: address),
         scaleController = TextEditingController(text: scale),
         type = type,
-        swapWords = swapWords;
+        swapWords = swapWords,
+        writeAddressController = TextEditingController(text: writeAddress);
 
   final TextEditingController labelController;
   final TextEditingController addressController;
   final TextEditingController scaleController;
+  final TextEditingController writeAddressController;
   String type;
   bool swapWords;
+  int readFc;   // 0 = ใช้ FC รวมของ Input, 1 = Coils, 2 = Discrete Inputs, 3/4 = Holding/Input
+  int writeFc;  // 0 = ไม่อนุญาตให้เขียน, 5 = Write Coil, 6 = Write Holding Register
 
   void dispose() {
+    writeAddressController.dispose();
     labelController.dispose();
     addressController.dispose();
     scaleController.dispose();
@@ -225,6 +233,11 @@ class _Rs485SetupPageState extends State<Rs485SetupPage> {
             type:      v['type']?.toString()     ?? 'uint16',
             scale:     '${v['scale']             ?? 1}',
             swapWords: v['swap_words'] == true,
+            readFc:    (v['read_fc'] as num?)?.toInt() ?? 0,
+            writeFc:   (v['write_fc'] as num?)?.toInt() ?? 0,
+            writeAddress: (v['write_address'] is num && (v['write_address'] as num) >= 0)
+                ? '${(v['write_address'] as num).toInt()}'
+                : '',
           ));
         });
         setState(() => _loadingRegisters = false);
@@ -252,6 +265,9 @@ class _Rs485SetupPageState extends State<Rs485SetupPage> {
         "type":       row.type,
         "scale":      double.tryParse(row.scaleController.text.trim()) ?? 1.0,
         "swap_words": row.swapWords,
+        "read_fc":    row.readFc,
+        "write_fc":   row.writeFc,
+        "write_address": int.tryParse(row.writeAddressController.text.trim()) ?? -1,
       };
     }
     try {
@@ -433,6 +449,8 @@ class _Rs485SetupPageState extends State<Rs485SetupPage> {
                 isExpanded: true,
                 decoration: fieldDeco("Function Code"),
                 items: const [
+                  DropdownMenuItem(value: 1, child: Text("FC1 (Coils / Relay)")),
+                  DropdownMenuItem(value: 2, child: Text("FC2 (Discrete Input)")),
                   DropdownMenuItem(value: 3, child: Text("FC3 (Holding)")),
                   DropdownMenuItem(value: 4, child: Text("FC4 (Input)")),
                 ],
@@ -449,6 +467,52 @@ class _Rs485SetupPageState extends State<Rs485SetupPage> {
             SaveButton(label: "บันทึกการตั้งค่า", saving: _savingConfig, onPressed: _saveConfig),
           ],
         ),
+      ],
+    );
+  }
+
+  // ตั้ง FC อ่าน/เขียนรายตัว — เช่น relay: อ่าน FC1 (Coils), เขียน FC5 (Write Coil)
+  Widget _buildFcRow(_RegisterRow row) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text('การอ่าน / เขียน (Function Code)',
+            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+        const SizedBox(height: 8),
+        FieldRow([
+          DropdownButtonFormField<int>(
+            initialValue: row.readFc,
+            isExpanded: true,
+            decoration: fieldDeco('Read FC'),
+            items: const [
+              DropdownMenuItem(value: 0, child: Text("ตามค่าด้านบน")),
+              DropdownMenuItem(value: 1, child: Text("FC1 Coils")),
+              DropdownMenuItem(value: 2, child: Text("FC2 Discrete")),
+              DropdownMenuItem(value: 3, child: Text("FC3 Holding")),
+              DropdownMenuItem(value: 4, child: Text("FC4 Input")),
+            ],
+            onChanged: (v) => setState(() => row.readFc = v ?? 0),
+          ),
+          DropdownButtonFormField<int>(
+            initialValue: row.writeFc,
+            isExpanded: true,
+            decoration: fieldDeco('Write FC'),
+            items: const [
+              DropdownMenuItem(value: 0, child: Text("ไม่อนุญาต")),
+              DropdownMenuItem(value: 5, child: Text("FC5 Coil")),
+              DropdownMenuItem(value: 6, child: Text("FC6 Holding")),
+            ],
+            onChanged: (v) => setState(() => row.writeFc = v ?? 0),
+          ),
+        ]),
+        if (row.writeFc != 0) ...[
+          const SizedBox(height: 10),
+          TextField(
+            controller: row.writeAddressController,
+            keyboardType: TextInputType.number,
+            decoration: fieldDeco('Write Address', hint: 'เว้นว่าง = ใช้ Address เดียวกับที่อ่าน'),
+          ),
+        ],
       ],
     );
   }
@@ -476,6 +540,7 @@ class _Rs485SetupPageState extends State<Rs485SetupPage> {
                 onType: (v) => setState(() => e.value.type = v),
                 onSwap: (v) => setState(() => e.value.swapWords = v),
                 onDelete: () => _removeRegisterRow(e.key),
+                extra: _buildFcRow(e.value),
               )),
           SizedBox(
             width: double.infinity,

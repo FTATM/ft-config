@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:ftconfig/widgets/gpio.dart';
 import 'package:http/http.dart' as http;
 
 // =====================================================
@@ -222,6 +223,16 @@ class _IoSetupPageState extends State<IoSetupPage> {
   }
 
   Future<void> _saveInputMappings() async {
+    for (final row in _inputRows) {
+      if (row.labelController.text.trim().isEmpty) continue;
+      final pinError = gpioError('Input "${row.labelController.text.trim()}"', row.pinController.text,
+          allowUnused: true);
+      if (pinError != null) {
+        _showMessage(pinError);
+        return;
+      }
+    }
+
     setState(() => _savingInputMappings = true);
     final Map<String, dynamic> body = {};
     for (final row in _inputRows) {
@@ -334,6 +345,16 @@ class _IoSetupPageState extends State<IoSetupPage> {
   }
 
   Future<void> _saveOutputRules() async {
+    for (final row in _outputRows) {
+      if (row.labelController.text.trim().isEmpty) continue;
+      final pinError = gpioError('Output "${row.labelController.text.trim()}"', row.pinController.text,
+          output: true, allowUnused: true);
+      if (pinError != null) {
+        _showMessage(pinError);
+        return;
+      }
+    }
+
     setState(() => _savingOutputRules = true);
     final Map<String, dynamic> body = {};
     for (final row in _outputRows) {

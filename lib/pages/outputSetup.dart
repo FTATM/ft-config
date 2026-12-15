@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:ftconfig/widgets/gpio.dart';
 import 'package:http/http.dart' as http;
 
 // =====================================================
@@ -385,6 +386,15 @@ class _OutputSetupPageState extends State<OutputSetupPage> {
   }
 
   Future<void> _saveRs485Output() async {
+    final pinError = gpioError('RX Pin', _rs485OutRxPinController.text) ??
+        gpioError('TX Pin', _rs485OutTxPinController.text, output: true) ??
+        gpioError('DE Pin', _rs485OutDePinController.text, output: true, allowUnused: true) ??
+        gpioError('RE Pin', _rs485OutRePinController.text, output: true, allowUnused: true);
+    if (pinError != null) {
+      _showMessage(pinError);
+      return;
+    }
+
     setState(() => _savingRs485Output = true);
     final body = {
       "rx_pin":    int.tryParse(_rs485OutRxPinController.text.trim())   ?? 26,

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:ftconfig/widgets/gpio.dart';
 import 'package:http/http.dart' as http;
 
 // =====================================================
@@ -180,6 +181,13 @@ class _CanSetupPageState extends State<CanSetupPage> {
   }
 
   Future<void> _saveBusSettings() async {
+    final pinError = gpioError('TX Pin', _txPinController.text, output: true) ??
+        gpioError('RX Pin', _rxPinController.text);
+    if (pinError != null) {
+      _showMessage(pinError);
+      return;
+    }
+
     setState(() => _savingBus = true);
     final body = {
       "tx_pin":             int.tryParse(_txPinController.text.trim())            ?? 5,

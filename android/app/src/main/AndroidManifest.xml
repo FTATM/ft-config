@@ -8,6 +8,11 @@
 
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
 
+    <!-- จำเป็นสำหรับ ConnectivityManager.requestNetwork() ตอนต่อ AP ของ ESP32 -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+
     <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES" />
 
     <uses-permission android:name="android.permission.INTERNET" />

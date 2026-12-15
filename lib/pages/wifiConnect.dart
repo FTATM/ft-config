@@ -80,7 +80,15 @@ class _WifiConnectPageState extends State<WifiConnectPage> {
       return;
     }
 
-    final ok = await wifi.connect(ssid, password);
+    bool ok;
+    try {
+      ok = await wifi.connect(ssid, password);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => statusText = "เชื่อมต่อไม่สำเร็จ");
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("เกิดข้อผิดพลาด: $e")));
+      return;
+    }
     if (!mounted) return;
 
     if (ok) {
@@ -89,6 +97,7 @@ class _WifiConnectPageState extends State<WifiConnectPage> {
       if (!mounted) return;
       await _authenticateAndProceed(context);
     } else {
+      setState(() => statusText = "เชื่อมต่อไม่สำเร็จ");
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("เชื่อมต่อไม่สำเร็จ")));
     }
   }
